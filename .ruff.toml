@@ -1,0 +1,56 @@
+# Ruff linter and formatter configuration for Document Skills MCP Server
+# Based on Google Python Style Guide
+# https://google.github.io/styleguide/pyguide.html
+
+line-length = 88  # PEP 8 default (more lenient than Google's 80)
+indent-width = 4
+target-version = "py312"
+
+[lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # Pyflakes
+    "I",    # isort (import sorting)
+    "N",    # pep8-naming
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear (catches likely bugs)
+    "C4",   # flake8-comprehensions
+    "SIM",  # flake8-simplify
+    "PTH",  # flake8-use-pathlib
+    "RUF",  # Ruff-specific rules
+    "S",    # flake8-bandit (security)
+    "A",    # flake8-builtins (avoid shadowing)
+]
+
+ignore = [
+    "E501",   # Line too long (handled by formatter)
+    "S101",   # Use of assert (common in tests)
+    "S603",   # subprocess without shell=True is okay
+    "S607",   # Starting a process with a partial executable path
+]
+
+# Exclude patterns
+exclude = [
+    ".git",
+    ".ruff_cache",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "*.egg-info",
+]
+
+[lint.per-file-ignores]
+"__init__.py" = ["F401"]  # Unused imports okay in __init__
+"*_test.py" = ["S101"]    # Assert okay in tests
+"test_*.py" = ["S101"]    # Assert okay in tests
+
+[lint.isort]
+lines-after-imports = 2
+
+[format]
+quote-style = "double"
+indent-style = "space"
+docstring-code-format = true

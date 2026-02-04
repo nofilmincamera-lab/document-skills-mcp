@@ -1,0 +1,44 @@
+# Document Skills MCP Server - Python Dependencies
+# Security-hardened with pinned versions
+# Last updated: 2026-02-04
+
+# Core MCP Server Framework
+mcp>=1.0.0,<2.0.0
+starlette>=0.35.0,<0.36.0
+uvicorn[standard]>=0.27.0,<0.28.0
+
+# PDF Processing
+pdfplumber>=0.11.0,<0.12.0
+pypdf>=4.0.0,<5.0.0
+
+# Excel/CSV Processing
+pandas>=2.2.0,<3.0.0
+openpyxl>=3.1.0,<4.0.0
+xlrd>=2.0.0,<3.0.0  # For older .xls files
+
+# Word Document Processing
+python-docx>=1.1.0,<2.0.0
+
+# PowerPoint Processing
+python-pptx>=0.6.23,<0.7.0
+
+# Markdown Conversion
+markitdown>=0.0.1a0
+
+# XML Processing (Security)
+defusedxml>=0.7.1,<0.8.0
+
+# Image Processing (for PPTX thumbnails)
+Pillow>=10.2.0,<11.0.0
+
+# Optional: External tool dependencies (not Python packages)
+# Install separately:
+# - pandoc: apt-get install pandoc
+# - pdftotext: apt-get install poppler-utils
+
+# Development/Testing Dependencies (optional)
+# pytest>=8.0.0,<9.0.0
+# pytest-asyncio>=0.23.0,<0.24.0
+# black>=24.0.0,<25.0.0
+# flake8>=7.0.0,<8.0.0
+# mypy>=1.8.0,<2.0.0

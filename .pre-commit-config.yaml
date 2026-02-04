@@ -1,0 +1,65 @@
+# Pre-commit hooks for Document Skills MCP Server
+# See https://pre-commit.com for more information
+
+repos:
+  # Ruff - Fast Python linter and formatter
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      # Run the linter
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+      # Run the formatter
+      - id: ruff-format
+
+  # Additional helpful hooks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      # Prevent commits to main branch
+      - id: no-commit-to-branch
+        args: [--branch, main, --branch, master]
+      # Check for files that would conflict in case-insensitive filesystems
+      - id: check-case-conflict
+      # Ensure files end with a newline
+      - id: end-of-file-fixer
+        exclude: \.min\.(js|css)$
+      # Remove trailing whitespace
+      - id: trailing-whitespace
+        exclude: \.min\.(js|css)$
+      # Check YAML syntax
+      - id: check-yaml
+        exclude: mkdocs.yml
+      # Check JSON syntax
+      - id: check-json
+      # Check for merge conflicts
+      - id: check-merge-conflict
+      # Check for added large files
+      - id: check-added-large-files
+        args: [--maxkb=1000]
+      # Detect private keys
+      - id: detect-private-key
+      # Check Python syntax
+      - id: check-ast
+      # Check for debugger imports
+      - id: debug-statements
+
+  # Security checks
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: [--baseline, .secrets.baseline]
+        exclude: \.secrets.baseline$
+
+  # Check for common security issues
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.8.0
+    hooks:
+      - id: bandit
+        args: [-c, pyproject.toml]
+        additional_dependencies: ["bandit[toml]"]
+        exclude: ^tests/
+
+# Configure pre-commit to run on all files when initially set up
+default_install_hook_types: [pre-commit, pre-push]
