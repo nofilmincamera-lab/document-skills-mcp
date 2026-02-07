@@ -95,3 +95,21 @@ Desktop.ini
 *.xlsx.tmp
 *.docx.tmp
 *.pptx.tmp
+
+# Large Data Files and Slide Libraries
+Slide Library/
+extracted_slides/
+organized_slide_library/
+migration_results/
+*.pptx
+*.ppt
+*.pdf
+
+# Database and Vector Storage
+*.db
+*.sqlite
+*.sqlite3
+qdrant_storage/
+
+# Large archives
+archive/
