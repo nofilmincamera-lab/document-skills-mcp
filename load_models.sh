@@ -14,6 +14,12 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
+# Warm-up configuration (loads models into VRAM)
+WARMUP_MODELS="${WARMUP_MODELS:-true}"
+WARMUP_PROMPT="${WARMUP_PROMPT:-ping}"
+MODEL_KEEPALIVE="${MODEL_KEEPALIVE:-60m}"
+GPT_OSS_NUM_GPU_LAYERS="${GPT_OSS_NUM_GPU_LAYERS:-${GPT_OSS_NUM_GPU:-}}"
+
 # Required models with descriptions
 declare -A MODELS=(
     ["qwen2.5:7b"]="Fast classifier for document processing (4GB)"
@@ -45,6 +51,14 @@ fi
 echo -e "${GREEN}✓ Ollama is running${NC}"
 echo
 
+# VRAM status before warm-up
+GPU_MEM_BEFORE=""
+GPU_FREE_BEFORE=""
+if command -v nvidia-smi > /dev/null 2>&1; then
+    GPU_MEM_BEFORE=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1 || echo "")
+    GPU_FREE_BEFORE=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 || echo "")
+fi
+
 # Get list of loaded models
 LOADED_MODELS=$(ollama list 2>/dev/null | tail -n +2 | awk '{print $1}' || echo "")
 
@@ -72,7 +86,20 @@ if [[ " ${MISSING_MODELS[@]} " =~ " gpt-oss:120b-analytics " ]]; then
 
     if [ -f "Modelfile.gpt-oss-120b" ]; then
         echo -e "${BLUE}Building gpt-oss:120b-analytics from Modelfile...${NC}"
-        ollama create gpt-oss:120b-analytics -f Modelfile.gpt-oss-120b
+        if [ -n "$GPT_OSS_NUM_GPU_LAYERS" ]; then
+            echo -e "${YELLOW}Using GPT_OSS_NUM_GPU_LAYERS=${GPT_OSS_NUM_GPU_LAYERS}${NC}"
+            TMP_MODEFILE=$(mktemp)
+            awk -v n="$GPT_OSS_NUM_GPU_LAYERS" '
+                BEGIN { updated=0 }
+                $1=="PARAMETER" && $2=="num_gpu" { print "PARAMETER num_gpu " n; updated=1; next }
+                { print }
+                END { if (!updated) print "PARAMETER num_gpu " n }
+            ' Modelfile.gpt-oss-120b > "$TMP_MODEFILE"
+            ollama create gpt-oss:120b-analytics -f "$TMP_MODEFILE"
+            rm -f "$TMP_MODEFILE"
+        else
+            ollama create gpt-oss:120b-analytics -f Modelfile.gpt-oss-120b
+        fi
 
         if [ $? -eq 0 ]; then
             echo -e "${GREEN}✓ gpt-oss:120b-analytics built successfully${NC}"
@@ -126,6 +153,43 @@ for model in "${!OPTIONAL_MODELS[@]}"; do
     fi
 done
 echo
+
+# Refresh loaded models list after any pulls/builds
+LOADED_MODELS=$(ollama list 2>/dev/null | tail -n +2 | awk '{print $1}' || echo "")
+
+# Warm-up models to load into VRAM
+if [ "$WARMUP_MODELS" = "true" ]; then
+    echo -e "${YELLOW}Warming models into VRAM (keep_alive=${MODEL_KEEPALIVE})...${NC}"
+    for model in "${!MODELS[@]}"; do
+        if echo "$LOADED_MODELS" | grep -q "^${model}$"; then
+            echo -e "${BLUE}Warm-up: $model${NC}"
+            curl -s http://localhost:11434/api/generate \
+                -d "{\"model\":\"${model}\",\"prompt\":\"${WARMUP_PROMPT}\",\"stream\":false,\"keep_alive\":\"${MODEL_KEEPALIVE}\",\"options\":{\"num_predict\":1}}" \
+                > /dev/null || echo -e "${YELLOW}⚠ Warm-up failed for $model${NC}"
+        fi
+    done
+    echo
+else
+    echo -e "${YELLOW}Model warm-up disabled (WARMUP_MODELS=false)${NC}"
+    echo
+fi
+
+# VRAM status after warm-up
+if command -v nvidia-smi > /dev/null 2>&1; then
+    GPU_MEM_AFTER=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1 || echo "")
+    GPU_FREE_AFTER=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 || echo "")
+    echo -e "${BLUE}GPU memory (MB):${NC}"
+    echo "  Used: ${GPU_MEM_BEFORE:-unknown} -> ${GPU_MEM_AFTER:-unknown}"
+    echo "  Free: ${GPU_FREE_BEFORE:-unknown} -> ${GPU_FREE_AFTER:-unknown}"
+    echo
+fi
+
+# Show active models if supported
+if ollama ps > /dev/null 2>&1; then
+    echo -e "${BLUE}Ollama active models (ps):${NC}"
+    ollama ps
+    echo
+fi
 
 # Final summary
 echo -e "${GREEN}╔═══════════════════════════════════════════════════════════╗${NC}"

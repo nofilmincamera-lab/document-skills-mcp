@@ -48,6 +48,30 @@ class SlideLibraryIndexer:
             "slides": []
         }
 
+        # Auto-load existing index if available
+        index_path = self.library_path / "slide_library_index.json"
+        if index_path.exists():
+            self.load_index(index_path)
+
+    def load_index(self, index_path: Path) -> Dict[str, Any]:
+        """
+        Load an existing index from JSON file.
+
+        Args:
+            index_path: Path to the index JSON file
+
+        Returns:
+            Loaded index dictionary
+        """
+        index_path = Path(index_path)
+        if not index_path.exists():
+            raise FileNotFoundError(f"Index file not found: {index_path}")
+
+        with open(index_path, 'r', encoding='utf-8') as f:
+            self.index_data = json.load(f)
+
+        return self.index_data
+
     def build_index(self, output_path: Optional[Path] = None) -> Dict[str, Any]:
         """
         Scan library and create comprehensive index.

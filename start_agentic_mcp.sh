@@ -62,9 +62,16 @@ if lsof -i :8422 > /dev/null 2>&1; then
 fi
 echo -e "${GREEN}✓ Port 8422 is available${NC}"
 
+# Select python binary (prefer venv_agentic if present)
+PYTHON_BIN="python3"
+if [ -x "./venv_agentic/bin/python" ]; then
+    PYTHON_BIN="./venv_agentic/bin/python"
+fi
+echo -e "${BLUE}Using Python: ${PYTHON_BIN}${NC}"
+
 # Start the server
 echo -e "${YELLOW}[4/4] Starting MCP server...${NC}"
-python3 mcp_server_agentic.py 8422 > logs/agentic_mcp_$(date +%Y%m%d_%H%M%S).log 2>&1 &
+"$PYTHON_BIN" mcp_server_agentic.py 8422 > logs/agentic_mcp_$(date +%Y%m%d_%H%M%S).log 2>&1 &
 SERVER_PID=$!
 
 # Wait for server to start
@@ -84,9 +91,14 @@ if curl -s http://localhost:8422/health > /dev/null 2>&1; then
     echo "  • Info: http://localhost:8422/"
     echo
     echo -e "${BLUE}Features:${NC}"
-    echo "  • 28 total tools (22 document + 6 AI)"
+    echo "  • 29 total tools (22 document + 7 AI)"
     echo "  • Fast classifier: qwen2.5:7b"
     echo "  • Complex analyzer: gpt-oss:120b-analytics"
+    if [ "${WARMUP_MODELS:-true}" = "true" ]; then
+        echo "  • Model warm-up: enabled"
+    else
+        echo "  • Model warm-up: disabled"
+    fi
     echo "  • Database: 2,506 Foundever solutions"
     echo "  • Throughput: 17,000 docs/hour"
     echo

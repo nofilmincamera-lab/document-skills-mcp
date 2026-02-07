@@ -8,6 +8,7 @@ Supports iterative testing and refinement.
 
 import json
 import io
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Any
 from pptx import Presentation
@@ -16,10 +17,28 @@ from pptx.enum.text import PP_ALIGN
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.dml.color import RGBColor
 
+# Add PPT-Translator to path
+sys.path.insert(0, str(Path(__file__).parent / "archive" / "converters" / "ppt_translator"))
+
+from ppt_translator.pipeline import (
+    get_shape_properties,
+    apply_shape_properties,
+    get_table_properties,
+    apply_table_properties
+)
+
 from slide_library_indexer import SlideLibraryIndexer
 from variable_detector import VariableDetector
 from content_mapper import ContentMapper
 from slide_package_extractor import SlidePackageExtractor
+from diagram_helpers import DiagramHelpers
+
+# Optional: Semantic search integration
+try:
+    from slide_semantic_search import FoundeverSlideSemanticSearch
+    SEMANTIC_SEARCH_AVAILABLE = True
+except ImportError:
+    SEMANTIC_SEARCH_AVAILABLE = False
 
 
 class SlideGenerator:
@@ -28,18 +47,33 @@ class SlideGenerator:
     Combines indexing, variable detection, content mapping, and slide creation.
     """
 
-    def __init__(self, library_path: Path, api_key: Optional[str] = None):
+    def __init__(
+        self,
+        library_path: Path,
+        api_key: Optional[str] = None,
+        use_semantic_search: bool = False
+    ):
         """
         Initialize the generator.
 
         Args:
             library_path: Path to slide library
             api_key: Optional Perplexity API key
+            use_semantic_search: Enable semantic search (requires Qdrant + Ollama)
         """
         self.library_path = Path(library_path)
         self.indexer = SlideLibraryIndexer(library_path)
         self.detector = VariableDetector()
         self.mapper = ContentMapper(api_key=api_key) if api_key else None
+
+        # Optional semantic search
+        self.semantic_search = None
+        if use_semantic_search and SEMANTIC_SEARCH_AVAILABLE:
+            try:
+                self.semantic_search = FoundeverSlideSemanticSearch()
+                print("Semantic search enabled")
+            except Exception as e:
+                print(f"Warning: Could not enable semantic search: {e}")
 
         # Load or build index
         index_path = self.library_path / "slide_library_index.json"
@@ -208,6 +242,11 @@ class SlideGenerator:
                     self._copy_group(source_shape, target_slide, analysis, mappings)
                 return
 
+            # Handle LINE shapes (connectors, straight lines, etc.)
+            if shape_type == 9:  # MSO_SHAPE_TYPE.LINE
+                self._copy_line(source_shape, target_slide)
+                return
+
             # Handle pictures/images
             if shape_type == MSO_SHAPE_TYPE.PICTURE:
                 self._copy_picture(source_shape, target_slide)
@@ -224,7 +263,7 @@ class SlideGenerator:
             elif hasattr(source_shape, "text_frame"):
                 self._copy_textbox(source_shape, target_slide, analysis, mappings)
 
-            # Handle other shapes (rectangles, connectors, etc.)
+            # Handle other shapes (rectangles, etc.)
             else:
                 self._copy_generic_shape(source_shape, target_slide)
 
@@ -249,14 +288,23 @@ class SlideGenerator:
             print(f"Warning: Could not copy picture: {e}")
 
     def _copy_table(self, source_shape, target_slide, analysis, mappings):
-        """Copy a table shape with variable replacement."""
+        """Copy a table shape with variable replacement using PPT-Translator property extraction."""
         try:
             table = source_shape.table
 
+            # Extract ALL table properties using PPT-Translator
+            table_properties = get_table_properties(table)
+
+            # Replace text content in cells based on variable mappings
+            for row in table_properties["cells"]:
+                for cell in row:
+                    if cell["text"]:
+                        cell["text"] = self._replace_text(cell["text"], analysis, mappings)
+
             # Add table with same dimensions
             graphic_frame = target_slide.shapes.add_table(
-                len(table.rows),
-                len(table.columns),
+                table_properties["rows"],
+                table_properties["cols"],
                 source_shape.left,
                 source_shape.top,
                 source_shape.width,
@@ -265,15 +313,8 @@ class SlideGenerator:
 
             target_table = graphic_frame.table
 
-            # Copy cell content and formatting
-            for row_idx, row in enumerate(table.rows):
-                for col_idx, cell in enumerate(row.cells):
-                    target_cell = target_table.cell(row_idx, col_idx)
-
-                    # Copy text with variable replacement
-                    if cell.text:
-                        replaced_text = self._replace_text(cell.text, analysis, mappings)
-                        target_cell.text = replaced_text
+            # Apply ALL table properties (fonts, colors, alignment, margins, etc.)
+            apply_table_properties(target_table, table_properties)
 
         except Exception as e:
             print(f"Warning: Could not copy table: {e}")
@@ -299,9 +340,17 @@ class SlideGenerator:
             print(f"Warning: Could not copy placeholder: {e}")
 
     def _copy_textbox(self, source_shape, target_slide, analysis, mappings):
-        """Copy a text box with variable replacement."""
+        """Copy a text box with variable replacement using PPT-Translator property extraction."""
         try:
-            # Create text box
+            # Extract ALL properties from source shape using PPT-Translator
+            shape_properties = get_shape_properties(source_shape)
+
+            # Replace text content based on variable mappings
+            original_text = shape_properties["text"]
+            replaced_text = self._replace_text(original_text, analysis, mappings)
+            shape_properties["text"] = replaced_text
+
+            # Create new text box
             txBox = target_slide.shapes.add_textbox(
                 source_shape.left,
                 source_shape.top,
@@ -309,32 +358,155 @@ class SlideGenerator:
                 source_shape.height
             )
 
-            # Copy text with variable replacement
-            original_text = source_shape.text
-            replaced_text = self._replace_text(original_text, analysis, mappings)
+            # Apply ALL properties (fonts, colors, alignment, spacing, etc.)
+            apply_shape_properties(txBox, shape_properties)
 
-            txBox.text_frame.text = replaced_text
-
-            # Copy formatting
-            self._copy_text_formatting(source_shape.text_frame, txBox.text_frame)
+            # NEW: Apply shape fill and border properties
+            self._copy_shape_fill(source_shape, txBox)
+            self._copy_shape_line(source_shape, txBox)
+            self._copy_shape_effects(source_shape, txBox)
 
         except Exception as e:
             print(f"Warning: Could not copy textbox: {e}")
 
     def _copy_generic_shape(self, source_shape, target_slide):
-        """Copy other shape types (rectangles, connectors, etc.)."""
+        """Copy other shape types (rectangles, etc.)."""
         try:
             # Add auto shape with same position and size
-            target_slide.shapes.add_shape(
+            target_shape = target_slide.shapes.add_shape(
                 source_shape.auto_shape_type,
                 source_shape.left,
                 source_shape.top,
                 source_shape.width,
                 source_shape.height
             )
+
+            # Apply fill, line, and effects
+            self._copy_shape_fill(source_shape, target_shape)
+            self._copy_shape_line(source_shape, target_shape)
+            self._copy_shape_effects(source_shape, target_shape)
+
         except Exception as e:
             # If can't determine shape type, skip it
             print(f"Warning: Could not copy generic shape: {e}")
+
+    def _copy_line(self, source_shape, target_slide):
+        """Copy LINE shapes (connectors, straight lines, arrows)."""
+        try:
+            from pptx.enum.shapes import MSO_CONNECTOR
+
+            # Add connector as a straight line with same position and dimensions
+            line = target_slide.shapes.add_connector(
+                MSO_CONNECTOR.STRAIGHT,
+                source_shape.left,
+                source_shape.top,
+                source_shape.left + source_shape.width,
+                source_shape.top + source_shape.height
+            )
+
+            # Apply line properties (color, width, dash style)
+            self._copy_shape_line(source_shape, line)
+
+        except Exception as e:
+            print(f"Warning: Could not copy line shape: {e}")
+
+    def _copy_shape_fill(self, source_shape, target_shape):
+        """Copy shape fill properties (colors, gradients, patterns)."""
+        try:
+            if not hasattr(source_shape, 'fill') or not hasattr(target_shape, 'fill'):
+                return
+
+            source_fill = source_shape.fill
+            target_fill = target_shape.fill
+
+            # Get fill type
+            fill_type = source_fill.type
+
+            # Solid fill
+            if fill_type == 1:  # MSO_FILL_TYPE.SOLID
+                target_fill.solid()
+                if source_fill.fore_color.type == 1:  # RGB color
+                    target_fill.fore_color.rgb = source_fill.fore_color.rgb
+
+            # Gradient fill
+            elif fill_type == 3:  # MSO_FILL_TYPE.GRADIENT
+                # python-pptx has limited gradient support
+                # Fall back to solid fill with first gradient color
+                target_fill.solid()
+                try:
+                    if hasattr(source_fill, 'gradient_stops') and len(source_fill.gradient_stops) > 0:
+                        first_stop = source_fill.gradient_stops[0]
+                        if first_stop.color.type == 1:
+                            target_fill.fore_color.rgb = first_stop.color.rgb
+                except:
+                    pass
+
+            # Pattern fill
+            elif fill_type == 4:  # MSO_FILL_TYPE.PATTERNED
+                # Pattern fills have limited support, use foreground color
+                target_fill.solid()
+                if hasattr(source_fill, 'fore_color') and source_fill.fore_color.type == 1:
+                    target_fill.fore_color.rgb = source_fill.fore_color.rgb
+
+            # Background/no fill
+            elif fill_type == 0:  # MSO_FILL_TYPE.BACKGROUND
+                target_fill.background()
+
+        except Exception as e:
+            # Silently skip fill errors to avoid breaking slide generation
+            pass
+
+    def _copy_shape_line(self, source_shape, target_shape):
+        """Copy shape line/border properties (color, width, dash style)."""
+        try:
+            if not hasattr(source_shape, 'line') or not hasattr(target_shape, 'line'):
+                return
+
+            source_line = source_shape.line
+            target_line = target_shape.line
+
+            # Copy line color
+            if hasattr(source_line, 'color') and source_line.color.type == 1:  # RGB color
+                target_line.color.rgb = source_line.color.rgb
+
+            # Copy line width
+            if hasattr(source_line, 'width') and source_line.width:
+                target_line.width = source_line.width
+
+            # Copy dash style
+            if hasattr(source_line, 'dash_style') and source_line.dash_style:
+                try:
+                    target_line.dash_style = source_line.dash_style
+                except:
+                    pass  # Some dash styles may not be supported
+
+        except Exception as e:
+            # Silently skip line errors to avoid breaking slide generation
+            pass
+
+    def _copy_shape_effects(self, source_shape, target_shape):
+        """Copy shape effects (shadows, reflections, 3D)."""
+        try:
+            if not hasattr(source_shape, 'shadow') or not hasattr(target_shape, 'shadow'):
+                return
+
+            source_shadow = source_shape.shadow
+            target_shadow = target_shape.shadow
+
+            # Copy shadow if present
+            if source_shadow.inherit:
+                target_shadow.inherit = True
+            else:
+                # Copy basic shadow properties
+                if hasattr(source_shadow, 'visible'):
+                    target_shadow.visible = source_shadow.visible
+
+                # Note: python-pptx has limited shadow property support
+                # More advanced shadow, reflection, and 3D effects are not fully supported
+
+        except Exception as e:
+            # Silently skip effects errors to avoid breaking slide generation
+            pass
 
     def _replace_text(self, text: str, analysis: Dict, mappings: Dict[str, str]) -> str:
         """Replace text based on variable mappings."""
@@ -366,6 +538,61 @@ class SlideGenerator:
                                 tgt_run.font.bold = src_run.font.bold
         except Exception as e:
             print(f"Warning: Could not copy text formatting: {e}")
+
+    def add_diagram_to_slide(
+        self,
+        slide,
+        diagram_type: str,
+        diagram_data: Dict[str, Any]
+    ):
+        """
+        Add a diagram to an existing slide using diagram helpers.
+
+        Args:
+            slide: python-pptx slide object
+            diagram_type: Type of diagram (icon_grid, process_flow, timeline, comparison)
+            diagram_data: Data for the diagram
+
+        Returns:
+            True if successful, False otherwise
+        """
+        try:
+            helper = DiagramHelpers(slide)
+
+            if diagram_type == "icon_grid":
+                helper.create_icon_grid(
+                    items=diagram_data.get("items", []),
+                    layout=diagram_data.get("layout", "3x3"),
+                    start_x=diagram_data.get("start_x", 1.0),
+                    start_y=diagram_data.get("start_y", 2.0)
+                )
+            elif diagram_type == "process_flow":
+                helper.create_process_flow(
+                    steps=diagram_data.get("steps", []),
+                    direction=diagram_data.get("direction", "horizontal"),
+                    start_x=diagram_data.get("start_x", 1.5),
+                    start_y=diagram_data.get("start_y", 2.5)
+                )
+            elif diagram_type == "timeline":
+                helper.create_timeline(
+                    milestones=diagram_data.get("milestones", []),
+                    start_x=diagram_data.get("start_x", 1.0),
+                    start_y=diagram_data.get("start_y", 3.5)
+                )
+            elif diagram_type == "comparison":
+                helper.create_comparison_matrix(
+                    options=diagram_data.get("options", []),
+                    start_x=diagram_data.get("start_x", 1.0),
+                    start_y=diagram_data.get("start_y", 2.0)
+                )
+            else:
+                print(f"Unknown diagram type: {diagram_type}")
+                return False
+
+            return True
+        except Exception as e:
+            print(f"Error adding diagram: {e}")
+            return False
 
     def compare_slides(self, source_path: Path, generated_path: Path) -> Dict[str, Any]:
         """

@@ -10,10 +10,14 @@ from pathlib import Path
 
 
 # Default allowed directories - can be configured via environment variables
+# Broader access for MCP server to handle various user workflows
 DEFAULT_ALLOWED_DIRS = [
-    Path("/tmp/documents"),  # noqa: S108 - Acceptable for temp document processing
-    Path("/var/app/uploads"),
-    Path.home() / "documents",
+    Path("/home/willard"),           # Full home directory access
+    Path("/home/claude"),            # Claude Desktop / RioRock environment
+    Path("/media/willard"),          # Mounted drives/media access
+    Path("/mnt/user-data"),          # User data mounts (includes /mnt/user-data/uploads)
+    Path("/tmp"),                    # Temporary files (broad access for MCP operations)
+    Path("/var/app/uploads"),        # Legacy upload directory
 ]
 
 # Load allowed directories from environment
